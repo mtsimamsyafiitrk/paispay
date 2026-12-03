@@ -8,7 +8,7 @@
 -- PERAN:
 --   admin   : semua fitur (tambah/edit/hapus santri, SPMB, import & input
 --             tunggakan, promosi kelas, item bayar, template, profil).
---   petugas : input pembayaran, hapus/koreksi/cetak kuitansi, lihat Buku Induk,
+--   petugas : input pembayaran, koreksi/cetak kuitansi, lihat Buku Induk,
 --             lihat data, cetak & export, ganti password sendiri.
 --             (menambah arsip Buku Induk — Input Manual/Upload Massal — admin saja)
 --
@@ -78,7 +78,7 @@ BEGIN
   END LOOP;
 END $$;
 -- transactions tetap "admin_all" (semua akun terdaftar).
--- kuitansi: input pembayaran, cetak, hapus & koreksi kuitansi untuk semua akun;
+-- kuitansi: input pembayaran, cetak & koreksi kuitansi untuk semua akun; HAPUS admin saja;
 -- MENAMBAH arsip Buku Induk (nomor berawalan "BI-") khusus admin.
 -- Catatan: jangan pakai "BI" sebagai prefix nomor kuitansi di Template Kuitansi.
 DO $$
@@ -93,7 +93,7 @@ BEGIN
   CREATE POLICY "tambah" ON kuitansi FOR INSERT TO authenticated
     WITH CHECK (is_admin_penuh() OR (is_admin() AND no_kuitansi NOT LIKE 'BI-%'));
   CREATE POLICY "ubah"   ON kuitansi FOR UPDATE TO authenticated USING (is_admin()) WITH CHECK (is_admin());
-  CREATE POLICY "hapus"  ON kuitansi FOR DELETE TO authenticated USING (is_admin());
+  CREATE POLICY "hapus"  ON kuitansi FOR DELETE TO authenticated USING (is_admin_penuh());
 END $$;
 
 -- ── Petugas hanya boleh mengubah kolom PEMBAYARAN ──

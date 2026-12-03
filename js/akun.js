@@ -7,8 +7,14 @@ function getAkunData() {
   try { return JSON.parse(localStorage.getItem('sipay_akun') || 'null') || { user:'Admin', email:'', hp:'' }; }
   catch { return { user:'Admin', email:'', hp:'' }; }
 }
+// Sebutan akun yang sedang login: admin → nama akun, petugas → sebutan petugas
+// (diatur admin di Pengaturan → Sebutan Akun).
+function namaAkunAktif() {
+  const a = getAkunData();
+  return isAdminPenuh() ? (a.user || 'Admin') : (a.petugas || 'Petugas');
+}
 async function saveAkunData(data) {
-  const clean = { user: data.user || 'Admin', email: data.email || '', hp: data.hp || '' };
+  const clean = { user: data.user || 'Admin', email: data.email || '', hp: data.hp || '', petugas: data.petugas || 'Petugas' };
   localStorage.setItem('sipay_akun', JSON.stringify(clean));
   localStorage.setItem('sipay_admin', JSON.stringify({ user: clean.user }));
   await saveSettings();
@@ -17,10 +23,24 @@ function renderAkunPage() {
   const a = getAkunData();
   const el = id => document.getElementById(id);
   if (!el('akunAvatar')) return;
-  el('akunAvatar').textContent      = (a.user || 'A')[0].toUpperCase();
-  el('akunNamaDisplay').textContent = a.user  || 'Admin';
+  const nama = namaAkunAktif();
+  el('akunAvatar').textContent      = nama[0].toUpperCase();
+  el('akunNamaDisplay').textContent = nama;
   setIconText(el('akunEmailDisplay'), a.email ? '✉️ ' + a.email : '✉️ Belum diisi');
   setIconText(el('akunHpDisplay'), a.hp    ? '📱 ' + a.hp    : '📱 Belum diisi');
+}
+function renderSebutanAkun() {
+  const a = getAkunData();
+  document.getElementById('sebutanAdmin').value   = a.user    || 'Admin';
+  document.getElementById('sebutanPetugas').value = a.petugas || 'Petugas';
+}
+async function saveSebutanAkun() {
+  const user    = document.getElementById('sebutanAdmin').value.trim();
+  const petugas = document.getElementById('sebutanPetugas').value.trim();
+  if (!user || !petugas) { toast('⚠️ Sebutan tidak boleh kosong'); return; }
+  await saveAkunData({ ...getAkunData(), user, petugas });
+  terapkanPeran();
+  toast('✅ Sebutan akun disimpan');
 }
 function openEditAkun() {
   const a = getAkunData();
@@ -37,8 +57,7 @@ async function saveEditAkun() {
   const a = getAkunData();
   await saveAkunData({ ...a, user, email, hp });
   document.getElementById('editAkunModal').classList.remove('open');
-  renderAkunPage();
-  document.getElementById('adminLabel').textContent = user;
+  terapkanPeran();
   toast('✅ Profil akun berhasil disimpan!');
 }
 

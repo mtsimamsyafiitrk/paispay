@@ -222,6 +222,7 @@ function _rtSettings() {
   // perubahan item bayar / profil dari device lain baru terlihat setelah reload.
   loadSettings().then(() => {
     if (typeof applyProfil === 'function')    applyProfil();
+    if (typeof terapkanPeran === 'function')  terapkanPeran();
     if (typeof ensureBakuItems === 'function') ensureBakuItems();
     if (typeof renderItemList === 'function' && typeof activePageId === 'function' &&
         activePageId() === 'pengaturan') renderItemList();

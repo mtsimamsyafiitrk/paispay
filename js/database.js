@@ -597,7 +597,7 @@ async function loadSettings() {
       localStorage.setItem('sipay_logo', map.logo);
     if (map.akun && map.akun.user) {
       // Password tidak lagi disimpan di settings (dikelola Supabase Auth).
-      const cleanAkun = { user: map.akun.user, email: map.akun.email || '', hp: map.akun.hp || '' };
+      const cleanAkun = { user: map.akun.user, email: map.akun.email || '', hp: map.akun.hp || '', petugas: map.akun.petugas || 'Petugas' };
       localStorage.setItem('sipay_akun', JSON.stringify(cleanAkun));
       localStorage.setItem('sipay_admin', JSON.stringify({ user: cleanAkun.user }));
     }
@@ -609,7 +609,7 @@ async function saveSettings() {
   const profil  = JSON.parse(localStorage.getItem('sipay_profil') || '{}');
   const akunRaw = JSON.parse(localStorage.getItem('sipay_akun')   || '{}');
   // Jangan pernah menulis password ke settings (dibaca anon). Simpan hanya kontak.
-  const akun    = { user: akunRaw.user || 'Admin', email: akunRaw.email || '', hp: akunRaw.hp || '' };
+  const akun    = { user: akunRaw.user || 'Admin', email: akunRaw.email || '', hp: akunRaw.hp || '', petugas: akunRaw.petugas || 'Petugas' };
   const logo    = localStorage.getItem('sipay_logo') || '';
   try {
     const records = [{ key: 'payItems', value: appState.payItems }];
