@@ -69,6 +69,7 @@ function tutupModalHapusKwt() {
 }
 
 async function hapusKuitansi(id) {
+  if (!isAdminPenuh()) { toast('🔒 Hapus kuitansi hanya untuk admin'); return; }
   // Ambil data kuitansi untuk ditampilkan di modal
   try {
     const rows = await sb('kuitansi?select=no_kuitansi,nama,total,ta_label,created_at&id=eq.' + id);
@@ -304,7 +305,7 @@ async function loadRiwayatKuitansi(keepPage) {
                   <button class="btn btn-outline btn-sm" onclick="openIndukDetail('${r.id}')" title="Lihat detail"><svg class="ic"><use href="#i-search"/></svg> Detail</button>
                   <button class="btn btn-primary btn-sm" onclick="cetakKuitansiFromRiwayat('${r.id}')" title="Cetak ulang"><svg class="ic"><use href="#i-print"/></svg> Cetak</button>
                   ${(!r.dikoreksi_oleh && !r.is_koreksi) ? `<button class="btn btn-outline btn-sm" onclick="openKoreksiKwt('${r.id}')" title="Edit / koreksi kuitansi"><svg class="ic"><use href="#i-edit"/></svg> Koreksi</button>` : ''}
-                  ${!r.dikoreksi_oleh ? `<button class="btn btn-danger btn-sm act-del" onclick="hapusKuitansi('${r.id}')" title="Hapus kuitansi"><svg class="ic"><use href="#i-trash"/></svg> Hapus</button>` : ''}
+                  ${!r.dikoreksi_oleh ? `<button class="btn btn-danger btn-sm act-del admin-only" onclick="hapusKuitansi('${r.id}')" title="Hapus kuitansi"><svg class="ic"><use href="#i-trash"/></svg> Hapus</button>` : ''}
                 </td>
               </tr>`;
             }).join('')}

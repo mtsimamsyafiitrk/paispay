@@ -582,6 +582,24 @@
         </div>
         <button class="btn btn-primary" onclick="openAuditModal()"><svg class="ic"><use href="#i-pulse"/></svg> Buka Pemeriksaan Data</button>
       </div><!-- /card -->
+
+      <div class="card">
+        <div class="card-title">Sebutan Akun</div>
+        <div class="fs-13 text-muted mb-16">Nama yang tampil di pojok kanan atas &amp; halaman Akun Saya sesuai akun yang sedang login</div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="sebutanAdmin">Akun Admin</label>
+            <input type="text" id="sebutanAdmin" placeholder="Admin">
+          </div>
+          <div class="form-group">
+            <label for="sebutanPetugas">Akun Petugas</label>
+            <input type="text" id="sebutanPetugas" placeholder="Petugas">
+          </div>
+          <div class="form-group self-end">
+            <button class="btn btn-primary" onclick="saveSebutanAkun()">Simpan</button>
+          </div>
+        </div>
+      </div><!-- /card -->
     </div><!-- /grid -->
   </div><!-- /page-pengaturan -->
 
@@ -597,8 +615,8 @@
           <div class="akun-avatar" id="akunAvatar">A</div>
           <div>
             <div id="akunNamaDisplay">Admin</div>
-            <div class="hint-13" id="akunEmailDisplay">—</div>
-            <div class="hint-13" id="akunHpDisplay">—</div>
+            <div class="hint-13 admin-only" id="akunEmailDisplay">—</div>
+            <div class="hint-13 admin-only" id="akunHpDisplay">—</div>
           </div>
         </div>
         <div class="row-10">

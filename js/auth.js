@@ -75,7 +75,8 @@ function terapkanPeran() {
   const petugas = !isAdminPenuh();
   document.documentElement.classList.toggle('peran-petugas', petugas);
   const lbl = document.getElementById('adminLabel');
-  if (lbl) lbl.textContent = getAdminCreds().user + (petugas ? ' · Petugas' : '');
+  if (lbl) lbl.textContent = namaAkunAktif();
+  renderAkunPage();
   if (petugas && HALAMAN_ADMIN.includes(activePageId())) showPage('dashboard');
 }
 
