@@ -763,6 +763,21 @@ function cartLineFreshMax(l, student) {
   return l.max;
 }
 
+// Catat pembayaran item tetap/custom ke tabel tagihan. Item tetap yang belum
+// ditagihkan (form menampilkan "belum ditagihkan") dibuatkan tagihannya dulu,
+// supaya pembayarannya tidak hilang dan tak muncul lagi sebagai tunggakan saat
+// tagihan dibuat belakangan. Item custom tanpa tagihan tak punya tunggakan.
+async function applyTagihanPayments(student, updates) {
+  for (const u of updates) {
+    if (!findTagihan(student.nama, u.item_id) && u.type === 'tetap') {
+      const def = appState.payItems.find(i => i.id === u.item_id);
+      await upsertStudentTagihan(student, u.item_id, (def && def.amount) || u.delta);
+    }
+    const t = findTagihan(student.nama, u.item_id);
+    if (t) await addTagihanPaid(t.id, u.delta);
+  }
+}
+
 // Cegah klik "Simpan" dua kali tercatat sebagai dua pembayaran.
 let _menyimpanBayar = false;
 async function submitPayment() {
@@ -808,7 +823,7 @@ async function _submitPayment() {
   //   • angsuran/pelunasan → tambah nominal; lunas otomatis bila mencapai SPP
   //   • tunggakan TA lalu  → tambah nominal pada bulan TA tersebut
   const sppOps = { cur: [], hist: [] };
-  const tagihanUpdates = [];             // { id, delta }
+  const tagihanUpdates = [];             // { item_id, type, delta }
   items.forEach(it => {
     if (it.type === 'spp_prev') {
       (it.bulanList || []).forEach(b => sppOps.hist.push({ ta: it.ta, m: b, delta: it.bulanAmounts[b], rate: it.rate }));
@@ -818,10 +833,9 @@ async function _submitPayment() {
         else sppOps.cur.push({ m: b, add: true });
       });
     }
-    if (it.type === 'tetap') {
-      const t = findTagihan(nama, it.id);
-      if (t) tagihanUpdates.push({ id: t.id, delta: it.amount });
-    }
+    // Item custom juga bisa punya tagihan (impor tunggakan / tipe item diubah) —
+    // tanpa ini pembayarannya masuk kuitansi tapi tunggakannya tak berkurang.
+    if (it.type === 'tetap' || it.type === 'custom') tagihanUpdates.push({ item_id: it.id, type: it.type, delta: it.amount });
   });
 
   // Tanggal/jam & metode pembayaran dari form (bisa hari ini atau tanggal lain)
@@ -876,7 +890,7 @@ async function _submitPayment() {
   // Tulis-gabung ke server (baca kondisi terbaru → tambahkan perubahan ini).
   try {
     await commitSppOps(nama, sppOps);
-    await Promise.all(tagihanUpdates.map(u => addTagihanPaid(u.id, u.delta)));
+    await applyTagihanPayments(student, tagihanUpdates);
   } catch (e) {
     console.error('submitPayment data:', e);
     toast(`⚠️ Kuitansi ${kwtData.no_kuitansi} tersimpan, tapi data tunggakan santri gagal diperbarui (${e.message}). `

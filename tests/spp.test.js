@@ -6,7 +6,7 @@ const noop = () => null;
 const ctx = { console, localStorage: { getItem: noop, setItem: noop },
   document: { addEventListener: noop, getElementById: noop }, window: {} };
 vm.createContext(ctx);
-for (const f of ['js/config.js', 'js/helpers.js', 'js/input.js']) {
+for (const f of ['js/config.js', 'js/helpers.js', 'js/input.js', 'js/audit.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), ctx, { filename: f });
 }
 const run = code => vm.runInContext(code, ctx);
@@ -66,4 +66,50 @@ eq(items.map(i => [i.name, i.amount, i.bulanList || null, i.angsurMonths || null
 ], 'keranjang dikelompokkan & ditandai benar');
 assert.strictEqual(items[3].ta, '2024/2025', 'item TA lama membawa ta');
 
-console.log('✅ Semua tes SPP lulus');
+// ── Pembayaran item tetap/custom mengurangi tagihan ──
+(async () => {
+  run(`
+    var _tg = [{ id: 1, nama: 'A', item_id: 'kas', nominal: 300000, paid_amount: 0 }];
+    appState.payItems = [{ id: 'buku', amount: 200000, type: 'tetap' }];
+    findTagihan = (n, id) => _tg.find(t => t.nama === n && t.item_id === id) || null;
+    addTagihanPaid = async (id, d) => { _tg.find(t => t.id === id).paid_amount += d; };
+    upsertStudentTagihan = async (s, id, nominal) => { _tg.push({ id: 2, nama: s.nama, item_id: id, nominal, paid_amount: 0 }); };
+  `);
+  await run(`applyTagihanPayments({ nama: 'A' }, [
+    { item_id: 'kas', type: 'custom', delta: 100000 },
+    { item_id: 'buku', type: 'tetap', delta: 200000 },
+    { item_id: 'lain', type: 'custom', delta: 5000 },
+  ])`);
+  eq(run('_tg.map(t => [t.item_id, t.nominal, t.paid_amount])'),
+    [['kas', 300000, 100000], ['buku', 200000, 200000]],
+    'custom ber-tagihan berkurang; tetap tanpa tagihan dibuatkan & lunas; custom tanpa tagihan diabaikan');
+
+  // ── Periksa & Pulihkan: angsuran tunggakan lama & tagihan ikut terhitung ──
+  run(`
+    appState.payItems = [{ id: 'buku', name: 'Buku', amount: 200000, type: 'tetap' }];
+    getProfil = () => ({ ta: '2025/2026' });
+    showSyncIndicator = () => {};
+    var _kw = [
+      { no_kuitansi: 'K1', nama: 'A', created_at: '2025-08-01', ta_label: '2025/2026', items: [
+        { item_id: 'spp', name: 'SPP Tunggakan TA 2024/2025 (Angsur)', amount: 40000, bulan: 'Sep', angsur: true, ta: '2024/2025', rate: 100000 },
+        { item_id: 'spp', name: 'SPP Tunggakan TA 2024/2025', amount: 100000, bulan: 'Okt', ta: '2024/2025', rate: 100000 },
+        { item_id: 'spp', name: 'SPP Bulanan (Angsur)', amount: 30000, bulan: 'Jul', angsur: true },
+        { item_id: 'kas', name: 'Kas', amount: 50000 },
+        { item_id: 'buku', name: 'Buku', amount: 200000 } ] },
+      { no_kuitansi: 'BI-00001', nama: 'A', items: [{ item_id: 'kas', amount: 999 }] },
+    ];
+    var _tgRaw = [{ id: 9, nama: 'A', item_id: 'kas', item_name: 'Kas', nominal: 300000, paid_amount: 0, created_at: '2025-07-01' }];
+    sbAll = async q => q.startsWith('kuitansi') ? _kw : _tgRaw;
+    loadStudents = async () => [{ nama: 'A', spp: 100000, spp_paid_months: [], spp_angsur: {},
+      spp_history: { '2024/2025': { spp: 100000, spp_paid_months: [] } } }];
+  `);
+  const r = await run('auditLedger()');
+  eq(r.temuanSpp.map(t => [t.ta, t.ops]).sort(), [
+    ['2024/2025', [{ m: 'Sep', delta: 40000 }, { m: 'Okt', delta: 100000 }]],
+    [null, [{ m: 'Jul', delta: 30000 }]],
+  ].sort(), 'angsuran TA lama, pelunasan TA lama & angsuran berjalan terdeteksi');
+  eq(r.temuanTagihan.map(t => [t.item_id, t.id, t.selisih, t.sebelum]),
+    [['kas', 9, 50000, 0], ['buku', null, 200000, 0]], 'tagihan custom & item tetap tanpa tagihan; BI- dilewati');
+  assert.strictEqual(r.dilewatiBI, 1);
+  console.log('✅ Semua tes SPP lulus');
+})().catch(e => { console.error(e); process.exit(1); });
