@@ -66,4 +66,22 @@ eq(items.map(i => [i.name, i.amount, i.bulanList || null, i.angsurMonths || null
 ], 'keranjang dikelompokkan & ditandai benar');
 assert.strictEqual(items[3].ta, '2024/2025', 'item TA lama membawa ta');
 
-console.log('✅ Semua tes SPP lulus');
+// ── Pembayaran item tetap/custom mengurangi tagihan ──
+(async () => {
+  run(`
+    var _tg = [{ id: 1, nama: 'A', item_id: 'kas', nominal: 300000, paid_amount: 0 }];
+    appState.payItems = [{ id: 'buku', amount: 200000, type: 'tetap' }];
+    findTagihan = (n, id) => _tg.find(t => t.nama === n && t.item_id === id) || null;
+    addTagihanPaid = async (id, d) => { _tg.find(t => t.id === id).paid_amount += d; };
+    upsertStudentTagihan = async (s, id, nominal) => { _tg.push({ id: 2, nama: s.nama, item_id: id, nominal, paid_amount: 0 }); };
+  `);
+  await run(`applyTagihanPayments({ nama: 'A' }, [
+    { item_id: 'kas', type: 'custom', delta: 100000 },
+    { item_id: 'buku', type: 'tetap', delta: 200000 },
+    { item_id: 'lain', type: 'custom', delta: 5000 },
+  ])`);
+  eq(run('_tg.map(t => [t.item_id, t.nominal, t.paid_amount])'),
+    [['kas', 300000, 100000], ['buku', 200000, 200000]],
+    'custom ber-tagihan berkurang; tetap tanpa tagihan dibuatkan & lunas; custom tanpa tagihan diabaikan');
+  console.log('✅ Semua tes SPP lulus');
+})().catch(e => { console.error(e); process.exit(1); });
