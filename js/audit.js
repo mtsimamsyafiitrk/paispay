@@ -52,6 +52,9 @@ function _auditTargetTA(kwt, item, currentTA) {
 }
 
 // Baca buku besar kuitansi & hitung kondisi yang SEHARUSNYA tercatat.
+// Dihitung dalam RUPIAH per bulan, bukan sekadar "bulan lunas": pembayaran
+// angsuran & pelunasan angsur (sering dipakai untuk tunggakan lama) dulu
+// dilewati sehingga tidak pernah bisa dipulihkan.
 async function auditLedger() {
   const currentTA = (getProfil().ta || '').trim();
 
@@ -61,74 +64,77 @@ async function auditLedger() {
   const byNo = {};
   kwts.forEach(k => { if (k.no_kuitansi) byNo[k.no_kuitansi] = k; });
 
-  // nama → { spp:Set, histPasti:{ta:Set}, histDuga:{ta:Set}, tagihan:{id:nominal} }
-  //   spp       : bulan SPP tahun ajaran berjalan
-  //   histPasti : TA dari nama item ("SPP Tunggakan TA …") — dasarnya kuat
-  //   histDuga  : TA dari ta_label saja — hanya dugaan, lihat _auditTargetTA()
+  // nama → { bulan: { 'ta|m': {ta, sumber, m, amt, full, rate} }, tagihan: { itemId: [{amt, at}] } }
+  //   ta null  : SPP tahun ajaran berjalan
+  //   sumber   : 'nama' = TA pasti (item "SPP Tunggakan TA …"), 'label' = dugaan
+  //              dari ta_label, lihat _auditTargetTA()
+  //   amt      : total rupiah yang dibayar untuk bulan itu menurut kuitansi
+  //   full     : ada pembayaran non-angsur = bulan itu dilunasi
   const exp = {};
-  const slot = nama => (exp[nama] || (exp[nama] = {
-    spp: new Set(), histPasti: {}, histDuga: {}, tagihan: {},
-  }));
-  const taSet = (nama, bucket, ta) => {
-    const b = slot(nama)[bucket];
-    return b[ta] || (b[ta] = new Set());
-  };
+  const slot = nama => (exp[nama] || (exp[nama] = { bulan: {}, tagihan: {} }));
 
-  const addBulan = (kwt, item, sign) => {
-    // Angsuran (bayar sebagian) tidak berarti bulannya lunas — dilewati.
-    if (!item.bulan || item.angsur) return;
+  const addBulan = (kwt, item, amount, full) => {
     const { ta, sumber } = _auditTargetTA(kwt, item, currentTA);
-    const set = !ta ? slot(kwt.nama).spp
-              : taSet(kwt.nama, sumber === 'nama' ? 'histPasti' : 'histDuga', ta);
-    if (sign > 0) set.add(item.bulan); else set.delete(item.bulan);
+    const b = slot(kwt.nama).bulan, key = (ta || '') + '|' + item.bulan;
+    const e = b[key] || (b[key] = { ta, sumber, m: item.bulan, amt: 0, full: false, rate: 0 });
+    if (sumber === 'nama') e.sumber = 'nama';
+    e.amt += amount;
+    if (full !== undefined) e.full = full;
+    if (Number(item.rate) > 0) e.rate = Number(item.rate);
   };
-  const addTagihan = (nama, itemId, amount) => {
+  const addTagihan = (nama, itemId, amount, at) => {
     if (!itemId || itemId === 'spp') return;
     const t = slot(nama).tagihan;
-    t[itemId] = (t[itemId] || 0) + amount;
+    (t[itemId] || (t[itemId] = [])).push({ amt: amount, at });
   };
 
   let dilewatiBI = 0;
   kwts.forEach(kwt => {
     if (String(kwt.no_kuitansi || '').toUpperCase().startsWith(AUDIT_BI_PREFIX)) { dilewatiBI++; return; }
     if (!kwt.nama || !Array.isArray(kwt.items)) return;
+    const ref = byNo[kwt.ref_no_kuitansi];
+    const at = (kwt.is_koreksi && ref ? ref : kwt).created_at;
 
     kwt.items.forEach(item => {
       const dibatalkan = item._dibatalkan || item._tipe === 'batalkan';
       const dikoreksi  = item._koreksi    || item._tipe === 'koreksi_nilai';
+      const amount = Number(item.amount) || 0;
+      let delta = 0, full;
 
       if (kwt.is_koreksi) {
         if (dibatalkan) {
           // item.amount pada kuitansi koreksi "batalkan" = nominal asli
-          addBulan(kwt, item, -1);
-          addTagihan(kwt.nama, item.item_id, -(Number(item.amount) || 0));
+          delta = -amount;
+          if (!item.angsur) full = false;
         } else if (dikoreksi) {
           // item.amount = nilai BARU; selisihnya perlu nominal asli dari
           // kuitansi yang dikoreksi.
-          const ref = byNo[kwt.ref_no_kuitansi];
           const asal = ref && Array.isArray(ref.items)
             ? ref.items.find(x => x.item_id === item.item_id && (x.bulan || null) === (item.bulan || null))
             : null;
-          if (asal) {
-            addTagihan(kwt.nama, item.item_id, (Number(item.amount) || 0) - (Number(asal.amount) || 0));
-          }
-        }
+          if (!asal) return;
+          delta = amount - (Number(asal.amount) || 0);
+        } else return;
       } else {
-        addBulan(kwt, item, +1);
-        addTagihan(kwt.nama, item.item_id, Number(item.amount) || 0);
+        delta = amount;
+        if (!item.angsur) full = true;
       }
+
+      if (item.bulan) addBulan(kwt, item, delta, full);
+      else addTagihan(kwt.nama, item.item_id, delta, at);
     });
   });
 
   // ── Bandingkan dengan kondisi tercatat sekarang ──
   showSyncIndicator('🔍 Membandingkan dengan data tercatat...');
   const students = await loadStudents();
-  const tagihan  = await loadTagihan();
+  // Baris mentah: butuh created_at untuk mengenali kuitansi yang lebih tua dari tagihannya.
+  const tagihan  = await sbAll('tagihan?select=*&order=created_at.asc,id.asc');
   const byNama   = {};
   students.forEach(s => { byNama[s.nama] = s; });
 
-  const temuanSpp = [];      // { nama, bulan: [], ta: null|'2024/2025' }
-  const temuanTagihan = [];  // { nama, item_id, item_name, tercatat, seharusnya, selisih, id }
+  const temuanSpp = [];      // { nama, ta, bulan: [], ops: [{ m, delta }], rate }
+  const temuanTagihan = [];  // { nama, item_id, item_name, id, tercatat, seharusnya, selisih, sebelum, nominalBaru? }
   const tanpaSantri = [];    // kuitansi atas nama yang tidak ada di tabel santri
   const histTanpaRecord = [];// bulan TA lama yang belum punya entri spp_history
 
@@ -138,57 +144,75 @@ async function auditLedger() {
 
     const hist = (s.spp_history && typeof s.spp_history === 'object') ? s.spp_history : {};
     const bulanBerjalan = new Set(s.spp_paid_months || []);
-    const bulanHist = ta => new Set(((hist[ta] || {}).spp_paid_months) || []);
-
-    // ── SPP tahun ajaran berjalan ──
-    // Sudah tercatat di riwayat TA mana pun juga dianggap beres: bisa jadi
+    // Sudah tercatat lunas di riwayat TA mana pun juga dianggap beres: bisa jadi
     // bulan itu memang milik tahun lalu dan sudah diarsipkan promosi kelas.
-    const adaDiRiwayatManapun = b => Object.values(hist)
-      .some(rec => (rec && rec.spp_paid_months || []).includes(b));
-    const kurang = [...e.spp].filter(b => !bulanBerjalan.has(b) && !adaDiRiwayatManapun(b));
-    if (kurang.length) temuanSpp.push({ nama, ta: null, bulan: kurang });
+    const adaDiRiwayatManapun = m => Object.values(hist)
+      .some(rec => (rec && rec.spp_paid_months || []).includes(m));
 
-    // ── Tunggakan TA lama, TA-nya PASTI (dari nama item) ──
-    Object.entries(e.histPasti).forEach(([ta, set]) => {
-      const sudahH = bulanHist(ta);
-      const kurangH = [...set].filter(b => !sudahH.has(b));
-      if (!kurangH.length) return;
-      if (!hist[ta]) {
-        // Belum ada entri TA itu — memulihkannya berarti menebak nominal SPP
-        // tahun tersebut. Dilaporkan saja, tidak diperbaiki otomatis.
-        histTanpaRecord.push({ nama, ta, bulan: kurangH, sebab: 'tanpa-entri' });
+    const grup = {};
+    const catat = (ta, m, delta, rate) => {
+      const k = ta || '';
+      const g = grup[k] || (grup[k] = { nama, ta, bulan: [], ops: [], rate });
+      g.bulan.push(m); g.ops.push({ m, delta });
+    };
+
+    Object.values(e.bulan).forEach(b => {
+      if (!b.ta) {
+        // ── SPP tahun ajaran berjalan ──
+        if (bulanBerjalan.has(b.m) || adaDiRiwayatManapun(b.m)) return;
+        if (b.full) { catat(null, b.m, Infinity); return; }   // Infinity = lunasi
+        const target = Math.min(Number(s.spp) || 0, b.amt);
+        const delta = Math.round(target - sppBulanDibayar(s, b.m));
+        if (delta > 0) catat(null, b.m, delta);
         return;
       }
-      temuanSpp.push({ nama, ta, bulan: kurangH });
-    });
-
-    // ── TA dari ta_label saja: hanya DUGAAN ──
-    // ta_label merekam isi profil saat pembayaran disimpan, bukan tahun ajaran
-    // yang dibayar. Karena itu bulan yang sudah tercatat lunas DI MANA PUN
-    // (tahun berjalan maupun riwayat TA mana saja) dianggap beres — jangan
-    // sampai santri baru yang membayar di muka dilaporkan sebagai data hilang.
-    Object.entries(e.histDuga).forEach(([ta, set]) => {
-      const sudahH = bulanHist(ta);
-      const kurangH = [...set].filter(b =>
-        !sudahH.has(b) && !bulanBerjalan.has(b) && !adaDiRiwayatManapun(b));
-      if (!kurangH.length) return;
-      if (!hist[ta]) {
-        histTanpaRecord.push({ nama, ta, bulan: kurangH, sebab: 'tanpa-entri' });
+      // ── Tunggakan TA lama ──
+      // TA dari ta_label hanya DUGAAN (rekaman isi profil saat bayar, bukan TA
+      // yang dibayar): bulan yang sudah lunas di mana pun dianggap beres, agar
+      // santri baru yang membayar di muka tidak dilaporkan sebagai data hilang.
+      if (b.sumber !== 'nama' && (bulanBerjalan.has(b.m) || adaDiRiwayatManapun(b.m))) return;
+      const rec = hist[b.ta];
+      const info = rec && sppHistMonths(rec).find(x => x.m === b.m);
+      if (!info) {
+        // Tanpa entri TA / bulan itu tak ditagih: memulihkannya berarti menebak
+        // tagihan tahun tersebut. Dilaporkan saja, tidak diperbaiki otomatis.
+        if (b.full || b.amt > 0) histTanpaRecord.push({ nama, ta: b.ta, bulan: [b.m], sebab: 'tanpa-entri' });
         return;
       }
-      temuanSpp.push({ nama, ta, bulan: kurangH });
+      const target = b.full ? info.nominal : Math.min(info.nominal, b.amt);
+      const delta = Math.round(target - info.dibayar);
+      if (delta > 0) catat(b.ta, b.m, delta, Number(rec.spp) || b.rate || info.nominal);
     });
+    temuanSpp.push(...Object.values(grup));
 
-    Object.entries(e.tagihan).forEach(([itemId, seharusnya]) => {
+    Object.entries(e.tagihan).forEach(([itemId, list]) => {
+      const total = Math.round(list.reduce((a, x) => a + x.amt, 0));
+      if (total <= 0) return;
       const t = tagihan.find(x => x.nama === nama && x.item_id === itemId);
-      if (!t) return;   // tidak ada baris tagihan — di luar jangkauan alat ini
-      const selisih = Math.round(seharusnya - (t.paid_amount || 0));
-      if (selisih > 0) {
+      if (!t) {
+        // Item tetap dibayar saat belum ditagihkan: tagihannya dibuat & dicatat
+        // terbayar, supaya tak muncul lagi sebagai tunggakan penuh kelak.
+        const def = (appState.payItems || []).find(i => i.id === itemId);
+        if (!def || def.type !== 'tetap') return;
         temuanTagihan.push({
-          nama, item_id: itemId, item_name: t.item_name, id: t.id,
-          tercatat: t.paid_amount || 0, seharusnya: Math.round(seharusnya), selisih,
+          nama, item_id: itemId, item_name: def.name, id: null, tercatat: 0,
+          seharusnya: total, selisih: total, sebelum: 0, nominalBaru: Math.max(Number(def.amount) || 0, total),
         });
+        return;
       }
+      const tercatat = Number(t.paid_amount) || 0;
+      const selisih = total - tercatat;
+      if (selisih <= 0) return;
+      // Kuitansi yang lebih tua dari baris tagihannya bisa jadi sudah
+      // diperhitungkan ke nominal (mis. Import Tunggakan mengisi SISA) — ditandai
+      // supaya admin memutuskan sendiri.
+      const sejak = Date.parse(t.created_at);
+      const sebelum = isNaN(sejak) ? 0 : Math.round(list
+        .filter(x => Date.parse(x.at) < sejak).reduce((a, x) => a + x.amt, 0));
+      temuanTagihan.push({
+        nama, item_id: itemId, item_name: t.item_name, id: t.id,
+        tercatat, seharusnya: total, selisih, sebelum: Math.max(0, sebelum),
+      });
     });
   });
 
@@ -255,7 +279,7 @@ function renderAuditResult(r) {
 
   if (totalBulan) {
     html += `<div class="group-title">
-      <svg class="ic"><use href="#i-cal"/></svg> Bulan SPP berkuitansi tapi belum tercatat lunas — <span class="text-danger">${totalBulan} bulan</span>
+      <svg class="ic"><use href="#i-cal"/></svg> Bulan SPP berkuitansi tapi pembayarannya belum tercatat penuh — <span class="text-danger">${totalBulan} bulan</span>
     </div>
     <div class="scroll-box-200">
     <table class="table-compact">
@@ -268,7 +292,7 @@ function renderAuditResult(r) {
       html += `<tr class="border-t-1-border">
         <td class="p-6-10">${esc(t.nama)}</td>
         <td class="p-6-10">${t.ta ? esc(t.ta) : 'Berjalan'}</td>
-        <td class="p-6-10">${esc(t.bulan.map(b => MONTH_FULL[b] || b).join(', '))}</td>
+        <td class="p-6-10">${esc(t.ops.map(o => (MONTH_FULL[o.m] || o.m) + (o.delta === Infinity ? '' : ` (+${rp(o.delta)})`)).join(', '))}</td>
       </tr>`;
     });
     html += '</tbody></table></div>';
@@ -279,24 +303,26 @@ function renderAuditResult(r) {
       <svg class="ic"><use href="#i-card"/></svg> Tagihan item: kuitansi mencatat lebih besar dari yang tersimpan — <span class="text-danger">${rp(totalRupiah)}</span>
     </div>
     <div class="warn-box mb-8">
-      <svg class="ic"><use href="#i-alert"/></svg> Periksa bagian ini dulu sebelum diterapkan. Bila Anda pernah memakai
-      <strong>Import Tunggakan</strong>, nominal terbayar sebagian santri disetel
-      langsung dari file (bukan dari kuitansi), sehingga selisih di sini bisa saja
-      <em>bukan</em> data hilang. Centang penerapannya hanya jika angkanya masuk akal.
+      <svg class="ic"><use href="#i-alert"/></svg> Baris bertanda <strong>⚠</strong> memuat kuitansi yang
+      lebih tua dari tagihannya. Bila tagihan itu dibuat lewat <strong>Import Tunggakan</strong>
+      (yang mengisi SISA), pembayaran tersebut sudah diperhitungkan — jangan dicentang.
+      Baris lain sudah dicentang.
     </div>
     <div class="scroll-box-200">
     <table class="table-compact">
       <thead><tr class="bg-bg sticky top-0">
+        <th class="p-6-10"></th>
         <th class="text-left p-6-10">Santri</th>
         <th class="text-left p-6-10">Item</th>
         <th class="text-right p-6-10">Tercatat</th>
         <th class="text-right p-6-10">Menurut kuitansi</th>
         <th class="text-right p-6-10">Selisih</th>
       </tr></thead><tbody>`;
-    r.temuanTagihan.forEach(t => {
+    r.temuanTagihan.forEach((t, i) => {
       html += `<tr class="border-t-1-border">
+        <td class="p-6-10"><input class="accent-primary audit-tg" type="checkbox" data-i="${i}" ${t.sebelum ? '' : 'checked'} aria-label="Pulihkan ${esc(t.nama)} — ${esc(t.item_name)}"></td>
         <td class="p-6-10">${esc(t.nama)}</td>
-        <td class="p-6-10">${esc(t.item_name)}</td>
+        <td class="p-6-10">${esc(t.item_name)}${t.id ? '' : ' <span class="text-muted">(belum ditagihkan — tagihan dibuat)</span>'}${t.sebelum ? ` <span class="text-danger" title="Kuitansi sebelum tagihan dibuat">⚠ ${rp(t.sebelum)} sebelum tagihan dibuat</span>` : ''}</td>
         <td class="p-6-10 text-right">${rp(t.tercatat)}</td>
         <td class="p-6-10 text-right">${rp(t.seharusnya)}</td>
         <td class="p-6-10 text-right text-danger fw-600">+${rp(t.selisih)}</td>
@@ -335,12 +361,9 @@ function renderAuditResult(r) {
     <div class="fw-700 fs-13 mb-8">Pilih yang akan dipulihkan:</div>
     <label class="flex items-center gap-8 fs-13 pointer mb-6">
       <input class="accent-primary" type="checkbox" id="auditFixSpp" ${totalBulan ? 'checked' : 'disabled'}>
-      Tandai lunas ${totalBulan} bulan SPP di atas
+      Pulihkan ${totalBulan} bulan SPP di atas
     </label>
-    <label class="flex items-center gap-8 fs-13 pointer">
-      <input class="accent-primary" type="checkbox" id="auditFixTagihan" ${r.temuanTagihan.length ? '' : 'disabled'}>
-      Tambahkan ${rp(totalRupiah)} ke nominal terbayar tagihan item <span class="text-muted">(baca peringatan di atas)</span>
-    </label>
+    ${r.temuanTagihan.length ? `<div class="fs-13 mb-6">Tagihan item: baris yang dicentang di tabel di atas.</div>` : ''}
     <div class="fs-12 text-muted mt-10">
       Pemulihan hanya <strong>menambah</strong>: tidak ada bulan yang dibatalkan dan
       tidak ada nominal yang diturunkan.
@@ -357,7 +380,9 @@ function renderAuditResult(r) {
 async function applyAuditFix() {
   if (!auditResult) return;
   const fixSpp     = !!document.getElementById('auditFixSpp')?.checked;
-  const fixTagihan = !!document.getElementById('auditFixTagihan')?.checked;
+  const pilihTagihan = [...document.querySelectorAll('#auditBody .audit-tg:checked')]
+    .map(c => auditResult.temuanTagihan[+c.dataset.i]).filter(Boolean);
+  const fixTagihan = pilihTagihan.length > 0;
   if (!fixSpp && !fixTagihan) { toast('⚠️ Pilih dulu yang mau dipulihkan'); return; }
 
   const btn = document.getElementById('auditApplyBtn');
@@ -367,43 +392,40 @@ async function applyAuditFix() {
   let okSpp = 0, okTagihan = 0, gagal = 0;
   try {
     if (fixSpp) {
-      // Gabungkan per santri supaya satu santri cukup satu kali tulis.
+      // Satu santri cukup satu kali tulis. Delta dihitung terhadap data saat
+      // diperiksa & commitSppOps membatasinya di nominal bulan — tak bisa lebih bayar.
       const perSantri = {};
       auditResult.temuanSpp.forEach(t => {
-        const p = perSantri[t.nama] || (perSantri[t.nama] = { months: [], hist: {} });
-        if (t.ta) {
-          const rec = p.hist[t.ta] || (p.hist[t.ta] = { months: [] });
-          rec.months.push(...t.bulan);
-        } else {
-          p.months.push(...t.bulan);
-        }
+        const p = perSantri[t.nama] || (perSantri[t.nama] = { cur: [], hist: [] });
+        t.ops.forEach(o => t.ta
+          ? p.hist.push({ ta: t.ta, m: o.m, delta: o.delta, rate: t.rate })
+          : p.cur.push({ m: o.m, delta: o.delta }));
       });
       const namaList = Object.keys(perSantri);
       for (let i = 0; i < namaList.length; i++) {
         const nama = namaList[i];
-        const p = perSantri[nama];
         showSyncIndicator(`⏳ Memulihkan SPP ${i + 1}/${namaList.length}...`);
-        try {
-          // rate diambil dari entri riwayat yang sudah ada (temuan tanpa entri
-          // sudah disaring keluar saat pemeriksaan), jadi tidak menebak nominal.
-          const s = appState.students.find(x => x.nama === nama);
-          const hist = [];
-          Object.entries(p.hist).forEach(([ta, rec]) => {
-            const existing = s && s.spp_history && s.spp_history[ta];
-            const rate = existing ? (existing.spp || 0) : 0;
-            rec.months.forEach(m => hist.push({ ta, m, delta: Infinity, rate }));   // Infinity = lunasi
-          });
-          await commitSppOps(nama, { cur: p.months.map(m => ({ m, add: true })), hist });
-          okSpp++;
-        } catch(e) { console.error('applyAuditFix spp', nama, e); gagal++; }
+        try { await commitSppOps(nama, perSantri[nama]); okSpp++; }
+        catch(e) { console.error('applyAuditFix spp', nama, e); gagal++; }
       }
     }
 
     if (fixTagihan) {
-      for (let i = 0; i < auditResult.temuanTagihan.length; i++) {
-        const t = auditResult.temuanTagihan[i];
-        showSyncIndicator(`⏳ Memulihkan tagihan ${i + 1}/${auditResult.temuanTagihan.length}...`);
-        try { await addTagihanPaid(t.id, t.selisih); okTagihan++; }
+      for (let i = 0; i < pilihTagihan.length; i++) {
+        const t = pilihTagihan[i];
+        showSyncIndicator(`⏳ Memulihkan tagihan ${i + 1}/${pilihTagihan.length}...`);
+        try {
+          let id = t.id;
+          if (!id) {
+            const s = appState.students.find(x => x.nama === t.nama);
+            if (!s) throw new Error('santri tidak ditemukan');
+            await upsertStudentTagihan(s, t.item_id, t.nominalBaru);
+            id = (findTagihan(t.nama, t.item_id) || {}).id;
+            if (!id) throw new Error('tagihan gagal dibuat');
+          }
+          await addTagihanPaid(id, t.selisih);
+          okTagihan++;
+        }
         catch(e) { console.error('applyAuditFix tagihan', t, e); gagal++; }
       }
     }
