@@ -19,6 +19,67 @@ function _calonPendaftaran(c) {
 }
 
 // ══════════════════════════════════════════
+// TAUTAN DARI APLIKASI SPMB
+// Tombol "Lanjut ke Pembayaran" di aplikasi SPMB membuka
+//   #bayar?nama=..&kelas=..&pendaftaran=..&pangkal=..&penyetor=..
+// Bagian setelah # tidak ikut terkirim ke server. Isinya hanya mengisi form;
+// tidak ada yang tersimpan sebelum tombol simpan ditekan. SPP sengaja tidak dibawa:
+// SPP calon langsung tertagih sejak bulan ini, dan bulan yang terbayar dikosongkan
+// saat promosi. Nominalnya diisi saat promosi.
+// ══════════════════════════════════════════
+let spmbTautan = null;           // tautan yang menunggu login / data selesai dimuat
+let spmbLanjutPenyetor = null;   // terisi: setelah calon disimpan, lanjut ke Input Pembayaran
+
+function ambilTautanSpmb() {
+  if (!location.hash.startsWith('#bayar?')) return;
+  const q = new URLSearchParams(location.hash.slice('#bayar?'.length));
+  const angka = k => Math.max(0, parseInt(q.get(k), 10) || 0);
+  const nama = (q.get('nama') || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  history.replaceState(null, '', location.pathname + location.search);   // data anak tidak tertinggal di alamat
+  if (nama) spmbTautan = { nama, kelas: q.get('kelas') || '', pendaftaran: angka('pendaftaran'),
+    pangkal: angka('pangkal'), penyetor: (q.get('penyetor') || '').trim() };
+}
+
+function bukaInputSantri(nama, penyetor) {
+  showPage('input');
+  selectInputNama(nama);
+  document.getElementById('inputDibayarOleh').value = penyetor;
+}
+
+async function bukaTautanSpmb() {
+  if (!spmbTautan || !isLoggedIn()) return;
+  const t = spmbTautan;
+  spmbTautan = null;
+  if (inputCart.length && !confirm(`Keranjang ${document.getElementById('inputNama').value} belum disimpan dan akan dikosongkan. Lanjut ke pembayaran ${t.nama}?`)) return;
+
+  const cari = () => appState.students.find(x => x.nama.trim().replace(/\s+/g, ' ').toUpperCase() === t.nama);
+  let s = cari();
+  if (!s) {
+    // Menyimpan calon menimpa baris bernama sama, jadi "belum ada" harus dipastikan ke server
+    try { await loadDataForTA({ silent: true }); }
+    catch { toast('⚠️ Data santri gagal dimuat. Cek koneksi, lalu buka lagi dari aplikasi SPMB.', 8000); return; }
+    s = cari();
+  }
+  if (s) {
+    bukaInputSantri(s.nama, t.penyetor);
+    if (s.status_kelulusan !== 'calon') toast(`⚠️ ${s.nama} sudah tercatat sebagai ${kelasLabel(s)}, bukan calon santri. Pastikan orangnya sama.`, 8000);
+    return;
+  }
+  showPage('spmb');
+  if (!isAdminPenuh()) {
+    toast(`⚠️ ${t.nama} belum ada di daftar calon santri. Minta admin menambahkannya dulu.`, 8000);
+    return;
+  }
+  openAddCalonModal();
+  for (const k of ['nama', 'kelas', 'pendaftaran', 'pangkal']) document.getElementById('calon_' + k).value = t[k] || '';
+  spmbLanjutPenyetor = t.penyetor;
+}
+
+ambilTautanSpmb();
+// Aplikasi SPMB memakai ulang tab yang sama, jadi halaman ini tidak dimuat ulang
+window.addEventListener('hashchange', () => { ambilTautanSpmb(); bukaTautanSpmb(); });
+
+// ══════════════════════════════════════════
 // RENDER HALAMAN SPMB
 // ══════════════════════════════════════════
 function renderSpmbPage() {
@@ -184,6 +245,7 @@ function openAddCalonModal() {
     if (el) el.value = '';
   });
   document.getElementById('calon_kelas').value = '';
+  spmbLanjutPenyetor = null;
   document.getElementById('addCalonModal').classList.add('open');
   setTimeout(() => document.getElementById('calon_nama')?.focus(), 100);
 }
@@ -223,6 +285,7 @@ async function saveCalonSantri() {
   document.getElementById('addCalonModal').classList.remove('open');
   renderSpmbPage();
   toast(`✅ ${nama} berhasil ditambahkan sebagai calon santri!`);
+  if (spmbLanjutPenyetor !== null) bukaInputSantri(nama, spmbLanjutPenyetor);
 }
 
 // ══════════════════════════════════════════

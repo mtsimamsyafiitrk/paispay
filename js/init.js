@@ -45,6 +45,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // device lain langsung tampil tanpa perlu reload halaman.
     startAutoSync();
     showPage('dashboard');
+    bukaTautanSpmb();
   } else {
     // Bersihkan sisa penanda sesi lama (termasuk mode wali yang telah dihapus)
     localStorage.removeItem('sipay_auth');
