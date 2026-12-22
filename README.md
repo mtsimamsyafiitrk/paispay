@@ -365,10 +365,13 @@ Akun yang boleh masuk (tabel `admin_users`) punya salah satu peran:
 | Lihat Dashboard, Data Santri, Tunggakan, SPMB | ✅ | ✅ |
 | Ganti password sendiri | ✅ | ✅ |
 | Tambah / edit / hapus santri, promosi kelas, ubah status | ❌ | ✅ |
-| SPMB (tambah/edit/hapus/import/promosi calon) | ❌ | ✅ |
+| SPMB: tambah calon | bila akses dinyalakan admin¹ | ✅ |
+| SPMB: edit/hapus/import/promosi calon | ❌ | ✅ |
 | Import tunggakan, tunggakan TA lama, edit pembayaran | ❌ | ✅ |
 | Buku Induk: Input Manual & Upload Massal | ❌ | ✅ |
 | Kelola Item Bayar, Template Kuitansi, Profil madrasah & akun | ❌ | ✅ |
+
+¹ Toggle di menu SPMB, perlu `supabase_migration_spmb_petugas.sql`.
 
 Batasan ditegakkan **di server** oleh `supabase_migration_peran.sql` (aplikasi
 hanya menyembunyikan tombolnya). Petugas hanya bisa mengubah kolom pembayaran

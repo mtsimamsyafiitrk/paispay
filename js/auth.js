@@ -53,6 +53,7 @@ async function doLogin() {
     try { await loadDataForTA(); } catch { /* biarkan; UI tetap tampil */ }
     startAutoSync(); // jaga layar tetap pada kondisi data terakhir
     showPage('dashboard');
+    bukaTautanSpmb();
   } catch (e) {
     showLoginError('Email atau password salah');
     document.getElementById('loginPass').value = '';
