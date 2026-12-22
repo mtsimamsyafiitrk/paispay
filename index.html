@@ -455,6 +455,16 @@
       </div>
     </div>
 
+    <div class="card mb-16 admin-only">
+      <div class="toggle-wrap">
+        <label class="toggle"><input type="checkbox" id="spmbAksesPetugas" onchange="simpanAksesPetugasSpmb(this)" aria-label="Akses petugas menambah calon santri" aria-describedby="spmbAksesInfo"><span class="toggle-slider"></span></label>
+        <div>
+          <div class="toggle-label">Akses petugas menambah calon santri</div>
+          <div class="hint" id="spmbAksesInfo">Nyalakan selama wawancara SPMB, matikan setelah selesai. Edit, hapus, dan promosi tetap khusus admin.</div>
+        </div>
+      </div>
+    </div>
+
     <!-- Bulk action bar -->
     <div class="bulk-bar" id="spmbBulkBar">
       <span id="spmbBulkCount">0 dipilih</span>
@@ -1836,6 +1846,7 @@
         <input type="number" id="calon_pangkal" placeholder="0" min="0">
       </div>
     </div>
+    <div class="bg-primary-pale rounded-10 p-10-14 fs-13 fw-600 text-primary mt-4 mb-10" id="calonPilihan" hidden></div>
     <div class="bg-primary-pale rounded-10 p-10-14 fs-12 text-primary mb-16 mt-4">
       <svg class="ic"><use href="#i-info"/></svg> Pembayaran Uang Pendaftaran & Pangkal dicatat via menu <strong>Input Pembayaran</strong> setelah calon santri ditambahkan.
     </div>

@@ -90,7 +90,7 @@ function showPage(id) {
   if(id==='dashboard') renderDashboard();
   if(id==='rekap-siswa') renderSiswaTable();
   if(id==='tunggakan') { tunggakanShowAll = false; tunggakanNama = null; document.getElementById('searchTunggakan').value = ''; hideTunggakanDropdown(); renderTunggakan(); }
-  if(id==='spmb') renderSpmbPage();
+  if(id==='spmb') { renderSpmbPage(); muatAksesPetugasSpmb(); }
   if(id==='pengaturan') { renderItemList(); renderSebutanAkun(); }
   if(id==='input') renderInputPage();
   if(id==='cetak') renderCetakPage();

@@ -21,7 +21,7 @@ function _calonPendaftaran(c) {
 // ══════════════════════════════════════════
 // TAUTAN DARI APLIKASI SPMB
 // Tombol "Lanjut ke Pembayaran" di aplikasi SPMB membuka
-//   #bayar?nama=..&kelas=..&pendaftaran=..&pangkal=..&penyetor=..
+//   #bayar?nama=..&kelas=..&pendaftaran=..&pangkal=..&penyetor=..&pilihan=..
 // Bagian setelah # tidak ikut terkirim ke server. Isinya hanya mengisi form;
 // tidak ada yang tersimpan sebelum tombol simpan ditekan. SPP sengaja tidak dibawa:
 // SPP calon langsung tertagih sejak bulan ini, dan bulan yang terbayar dikosongkan
@@ -37,7 +37,7 @@ function ambilTautanSpmb() {
   const nama = (q.get('nama') || '').trim().replace(/\s+/g, ' ').toUpperCase();
   history.replaceState(null, '', location.pathname + location.search);   // data anak tidak tertinggal di alamat
   if (nama) spmbTautan = { nama, kelas: q.get('kelas') || '', pendaftaran: angka('pendaftaran'),
-    pangkal: angka('pangkal'), penyetor: (q.get('penyetor') || '').trim() };
+    pangkal: angka('pangkal'), penyetor: (q.get('penyetor') || '').trim(), pilihan: q.get('pilihan') || '' };
 }
 
 function bukaInputSantri(nama, penyetor) {
@@ -66,13 +66,44 @@ async function bukaTautanSpmb() {
     return;
   }
   showPage('spmb');
-  if (!isAdminPenuh()) {
-    toast(`⚠️ ${t.nama} belum ada di daftar calon santri. Minta admin menambahkannya dulu.`, 8000);
+  if (!(await bolehTambahCalon())) {
+    toast(`⚠️ ${t.nama} belum ada di daftar calon santri. Minta admin menyalakan akses petugas di menu SPMB.`, 8000);
     return;
   }
   openAddCalonModal();
   for (const k of ['nama', 'kelas', 'pendaftaran', 'pangkal']) document.getElementById('calon_' + k).value = t[k] || '';
   spmbLanjutPenyetor = t.penyetor;
+  const info = document.getElementById('calonPilihan');
+  info.textContent = t.pilihan;
+  info.hidden = !t.pilihan;
+}
+
+// ── Akses petugas menambah calon (ditegakkan server: supabase_migration_spmb_petugas.sql) ──
+async function bolehTambahCalon() {
+  if (isAdminPenuh()) return true;
+  try { return (await sb('rpc/boleh_tambah_calon', 'POST', {})) === true; } catch { return false; }
+}
+
+async function muatAksesPetugasSpmb() {
+  if (!isAdminPenuh()) return;
+  try {
+    const r = await sb('settings?select=value&key=eq.spmb_petugas');
+    document.getElementById('spmbAksesPetugas').checked = r[0]?.value === true;
+  } catch (e) { console.error('muatAksesPetugasSpmb:', e); }
+}
+
+async function simpanAksesPetugasSpmb(chk) {
+  const nyala = chk.checked;
+  chk.disabled = true;
+  try {
+    await sb('settings?on_conflict=key', 'POST', [{ key: 'spmb_petugas', value: nyala }],
+      { 'Prefer': 'resolution=merge-duplicates,return=minimal' });
+    toast(nyala ? '✅ Petugas sekarang bisa menambah calon santri' : '🔒 Akses petugas dimatikan');
+  } catch (e) {
+    console.error('simpanAksesPetugasSpmb:', e);
+    chk.checked = !nyala;
+    toast('⚠️ Pengaturan akses gagal disimpan. Coba lagi.');
+  } finally { chk.disabled = false; }
 }
 
 ambilTautanSpmb();
@@ -246,6 +277,7 @@ function openAddCalonModal() {
   });
   document.getElementById('calon_kelas').value = '';
   spmbLanjutPenyetor = null;
+  document.getElementById('calonPilihan').hidden = true;
   document.getElementById('addCalonModal').classList.add('open');
   setTimeout(() => document.getElementById('calon_nama')?.focus(), 100);
 }
@@ -278,12 +310,21 @@ async function saveCalonSantri() {
 
   appState.students.push(newCalon);
   appState.students.sort((a, b) => a.nama.localeCompare(b.nama));
-  saveSiswa(newCalon);
+  // Tanpa kepastian ini, pembayaran bisa diterima untuk calon yang tidak tersimpan
+  if (!(await saveSiswa(newCalon))) {
+    appState.students = appState.students.filter(s => s !== newCalon);
+    toast('⚠️ Calon santri gagal disimpan. Cek koneksi atau akses akun ini, lalu coba lagi.', 8000);
+    return;
+  }
   // Simpan pangkal sebagai tagihan (persisten & terbawa saat promosi nanti)
   if (pangkal > 0) { try { await upsertPangkalTagihan(newCalon, pangkal); } catch(e) { console.error('pangkal calon:', e); } }
   if (uang_pendaftaran > 0) { try { await upsertPendaftaranTagihan(newCalon, uang_pendaftaran); } catch(e) { console.error('pendaftaran calon:', e); } }
   document.getElementById('addCalonModal').classList.remove('open');
   renderSpmbPage();
+  if ((pangkal > 0 && !findTagihan(nama, 'pangkal')) || (uang_pendaftaran > 0 && !findTagihan(nama, 'pendaftaran'))) {
+    toast(`⚠️ ${nama} tersimpan, tapi tagihannya gagal dibuat. Minta admin melengkapinya lewat Edit di menu SPMB sebelum menerima pembayaran.`, 12000);
+    return;
+  }
   toast(`✅ ${nama} berhasil ditambahkan sebagai calon santri!`);
   if (spmbLanjutPenyetor !== null) bukaInputSantri(nama, spmbLanjutPenyetor);
 }

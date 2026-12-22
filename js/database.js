@@ -259,10 +259,12 @@ async function saveSiswa(s) {
     } else {
       showSyncIndicator('✅ Tersimpan', 1500);
     }
+    return true;
   } catch(e) {
     if (_degradeMissingColumn(e)) return saveSiswa(s); // ulangi tanpa kolom yang belum ada
     console.error('saveSiswa error:', e);
     showSyncIndicator('⚠️ Gagal simpan: ' + e.message, 3000);
+    return false;
   }
 }
 
