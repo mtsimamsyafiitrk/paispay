@@ -35,7 +35,6 @@ function ambilTautanSpmb() {
   const q = new URLSearchParams(location.hash.slice('#bayar?'.length));
   const angka = k => Math.max(0, parseInt(q.get(k), 10) || 0);
   const nama = (q.get('nama') || '').trim().replace(/\s+/g, ' ').toUpperCase();
-  history.replaceState(null, '', location.pathname + location.search);   // data anak tidak tertinggal di alamat
   if (nama) spmbTautan = { nama, kelas: q.get('kelas') || '', pendaftaran: angka('pendaftaran'),
     pangkal: angka('pangkal'), penyetor: (q.get('penyetor') || '').trim(), pilihan: q.get('pilihan') || '' };
 }
@@ -50,6 +49,8 @@ async function bukaTautanSpmb() {
   if (!spmbTautan || !isLoggedIn()) return;
   const t = spmbTautan;
   spmbTautan = null;
+  // Baru dihapus setelah login, supaya memuat ulang layar login tidak menghilangkannya
+  history.replaceState(null, '', location.pathname + location.search);
   if (inputCart.length && !confirm(`Keranjang ${document.getElementById('inputNama').value} belum disimpan dan akan dikosongkan. Lanjut ke pembayaran ${t.nama}?`)) return;
 
   const cari = () => appState.students.find(x => x.nama.trim().replace(/\s+/g, ' ').toUpperCase() === t.nama);
