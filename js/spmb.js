@@ -402,12 +402,14 @@ function deleteCalonSantri(nama) {
   document.getElementById('deleteConfirmBtn').onclick = async function() {
     appState.students = appState.students.filter(s => s.nama !== nama);
     appState.transactions = appState.transactions.filter(t => t.nama !== nama);
+    appState.tagihan = appState.tagihan.filter(t => t.nama !== nama);
     spmbSelectedRows.delete(nama);
     document.getElementById('deleteModal').classList.remove('open');
     renderSpmbPage();
     toast(`🗑️ ${nama} berhasil dihapus`);
     await deleteStudentFromDB(nama);
     await deleteTransactionsByNama(nama);
+    await deleteTagihanByNama(nama);
   };
   document.getElementById('deleteModal').classList.add('open');
 }
@@ -420,11 +422,12 @@ function deleteSelectedCalon() {
   document.getElementById('deleteConfirmBtn').onclick = async function() {
     appState.students = appState.students.filter(s => !spmbSelectedRows.has(s.nama));
     appState.transactions = appState.transactions.filter(t => !spmbSelectedRows.has(t.nama));
+    appState.tagihan = appState.tagihan.filter(t => !spmbSelectedRows.has(t.nama));
     spmbSelectedRows.clear();
     document.getElementById('deleteModal').classList.remove('open');
     renderSpmbPage();
     toast(`🗑️ ${names.length} calon santri berhasil dihapus`);
-    await Promise.all(names.flatMap(n => [deleteStudentFromDB(n), deleteTransactionsByNama(n)]));
+    await Promise.all(names.flatMap(n => [deleteStudentFromDB(n), deleteTransactionsByNama(n), deleteTagihanByNama(n)]));
   };
   document.getElementById('deleteModal').classList.add('open');
 }
